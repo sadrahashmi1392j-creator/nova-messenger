@@ -1,3 +1,4 @@
+
 const express = require("express");
 const http = require("http");
 const cors = require("cors");
@@ -10,41 +11,76 @@ app.use(cors());
 app.use(express.json());
 
 const io = new Server(server, {
-  cors: { origin: "*" }
+  cors: {
+    origin: "*",
+    methods: ["GET", "POST"]
+  }
 });
+
+const messages = [];
+const users = new Map();
 
 app.get("/", (req, res) => {
   res.send("NOVA Server is running!");
 });
 
 app.get("/status", (req, res) => {
-  res.json({ app: "NOVA", status: "online" });
+  res.json({
+    app: "NOVA",
+    status: "online"
+  });
 });
 
-io.on("connection", socket => {
+io.on("connection", (socket) => {
   console.log("User connected:", socket.id);
 
-  socket.on("login", username => {
-    if (!username) return;
-    socket.join(username);
-    socket.emit("connected", { success: true });
+  socket.on("join", (name) => {
+    if (typeof name !== "string") return;
+
+    const safeName = name.trim().slice(0, 30);
+    if (!safeName) return;
+
+    users.set(socket.id, safeName);
+
+    socket.emit("chat_history", messages);
+    io.emit("user_list", Array.from(users.values()));
   });
 
-  socket.on("send_message", data => {
-    if (!data?.from || !data?.to || !data?.text) return;
+  socket.on("send_message", (text) => {
+    const name = users.get(socket.id);
+
+    if (!name || typeof text !== "string") return;
 
     const message = {
-      from: data.from,
-      to: data.to,
-      text: data.text,
-      time: new Date().toISOString()
+      id: Date.now() + Math.random(),
+      name,
+      text: text.trim().slice(0, 2000),
+      time: new Date().toLocaleTimeString("fa-IR", {
+        hour: "2-digit",
+        minute: "2-digit"
+      })
     };
 
-    io.to(data.to).emit("new_message", message);
+    if (!message.text) return;
+
+    messages.push(message);
+
+    if (messages.length > 100) {
+      messages.shift();
+    }
+
+    io.emit("new_message", message);
+  });
+
+  socket.on("disconnect", () => {
+    users.delete(socket.id);
+    io.emit("user_list", Array.from(users.values()));
+    console.log("User disconnected:", socket.id);
   });
 });
 
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, "0.0.0.0", () => {
-  console.log("NOVA server running on port " + PORT);
+
+server.listen(PORT, () => {
+  console.log("NOVA running on port " + PORT);
 });
